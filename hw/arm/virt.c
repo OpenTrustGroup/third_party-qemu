@@ -1461,10 +1461,12 @@ static void create_reserved_mem(VirtMachineState *vms) {
     uint64_t rproc_ram_size = cma_ram_size / 2;
     uint64_t ion_ram_size = vms->ion_ram_size;
     uint64_t ion_ram_base = cma_ram_base - ion_ram_size;
-    uint64_t tbox_ram_size = 512ul << 20;
+    uint64_t tbox_ram_size = vms->tbox_ram_size;
     uint64_t tbox_ram_base = ion_ram_base - tbox_ram_size;
+    uint64_t tbox2_ram_size = vms->tbox2_ram_size;
+    uint64_t tbox2_ram_base = tbox_ram_base - tbox2_ram_size;
     uint64_t vmlog_ram_size = 3ul << 20;
-    uint64_t vmlog_ram_base = tbox_ram_base - vmlog_ram_size;
+    uint64_t vmlog_ram_base = tbox2_ram_base - vmlog_ram_size;
     uint64_t vmlog_size = vmlog_ram_size / 3;
     uint64_t tee_ram_base = guest_ram_base + guest_ram_size;
     uint64_t tee_ram_size = vms->tee_ram_size;
@@ -1528,6 +1530,18 @@ static void create_reserved_mem(VirtMachineState *vms) {
     qemu_fdt_setprop(fdt, "/reserved-memory/tbox-reserved", "no-map", NULL, 0);
     qemu_fdt_setprop_cells(fdt, "/reserved-memory/tbox-reserved", "reg", 0x0, tbox_ram_base, 0x0, tbox_ram_size);
     qemu_fdt_setprop_u64(fdt, "/reserved-memory/tbox-reserved", "offset", 0x0);
+
+    /* tbox2 VM reserved: a second guest slot of the same shape, which the
+     * Fuchsia CI uses to run two Linux guests at once. It is only published
+     * when it has a size, so a machine configured without it looks exactly as
+     * it did before. */
+    if (tbox2_ram_size) {
+        qemu_fdt_add_subnode(fdt, "/reserved-memory/tbox2-reserved");
+        qemu_fdt_setprop_string(fdt, "/reserved-memory/tbox2-reserved", "compatible", "grt,tbox2-reserved");
+        qemu_fdt_setprop(fdt, "/reserved-memory/tbox2-reserved", "no-map", NULL, 0);
+        qemu_fdt_setprop_cells(fdt, "/reserved-memory/tbox2-reserved", "reg", 0x0, tbox2_ram_base, 0x0, tbox2_ram_size);
+        qemu_fdt_setprop_u64(fdt, "/reserved-memory/tbox2-reserved", "offset", 0x0);
+    }
 }
 
 #define VIRT_FLASH_SECTOR_SIZE (256 * KiB)
@@ -2601,6 +2615,15 @@ static void machvirt_init(MachineState *machine)
                 vms->ree2_ram_size, vms->guest_ram_size);
         exit(1);
     }
+
+    /* The reserved regions are carved out of the guest RAM downwards, so the
+     * two VM slots together have to leave room for the rest of them. */
+    if (vms->tbox_ram_size + vms->tbox2_ram_size >= vms->guest_ram_size) {
+        error_report("mach-virt: tbox_ram_size (%lu) + tbox2_ram_size (%lu) "
+                "must < guest_ram_size (%lu)}",
+                vms->tbox_ram_size, vms->tbox2_ram_size, vms->guest_ram_size);
+        exit(1);
+    }
     /* --VSCRUM-393-- */
 
     if (vms->virt && (kvm_enabled() || hvf_enabled())) {
@@ -3229,6 +3252,40 @@ static void virt_set_ion_ram_size(Object *obj, const char *value, Error **errp)
     vms->ion_ram_size = strtol(value, NULL, 10) << 20;
 }
 
+static char *virt_get_tbox_ram_size(Object *obj, Error **errp)
+{
+    VirtMachineState *vms = VIRT_MACHINE(obj);
+    char val[128] = {};
+
+    snprintf(val, sizeof(val), "%lu", vms->tbox_ram_size);
+
+    return g_strdup(val);
+}
+
+static void virt_set_tbox_ram_size(Object *obj, const char *value, Error **errp)
+{
+    VirtMachineState *vms = VIRT_MACHINE(obj);
+
+    vms->tbox_ram_size = strtol(value, NULL, 10) << 20;
+}
+
+static char *virt_get_tbox2_ram_size(Object *obj, Error **errp)
+{
+    VirtMachineState *vms = VIRT_MACHINE(obj);
+    char val[128] = {};
+
+    snprintf(val, sizeof(val), "%lu", vms->tbox2_ram_size);
+
+    return g_strdup(val);
+}
+
+static void virt_set_tbox2_ram_size(Object *obj, const char *value, Error **errp)
+{
+    VirtMachineState *vms = VIRT_MACHINE(obj);
+
+    vms->tbox2_ram_size = strtol(value, NULL, 10) << 20;
+}
+
 static char *virt_get_tee_ram_size(Object *obj, Error **errp)
 {
     VirtMachineState *vms = VIRT_MACHINE(obj);
@@ -3844,6 +3901,12 @@ static void virt_instance_init(Object *obj)
     vms->ion_ram_size = 32ul << 20;
     object_property_add_str(obj, "ion-ram-size", virt_get_ion_ram_size,
                         virt_set_ion_ram_size);
+    vms->tbox_ram_size = 512ul << 20;
+    object_property_add_str(obj, "tbox-ram-size", virt_get_tbox_ram_size,
+                        virt_set_tbox_ram_size);
+    vms->tbox2_ram_size = 0;
+    object_property_add_str(obj, "tbox2-ram-size", virt_get_tbox2_ram_size,
+                        virt_set_tbox2_ram_size);
     vms->tee_ram_size = 1024ul << 20;
     object_property_add_str(obj, "tee-ram-size", virt_get_tee_ram_size,
                         virt_set_tee_ram_size);
