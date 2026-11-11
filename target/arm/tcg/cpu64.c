@@ -942,7 +942,11 @@ static void aarch64_a710_initfn(Object *obj)
     cpu->gic_pribits = 5;
 
     /* Section 14: Scalable Vector Extensions support */
-    cpu->sve_vq.supported = 1 << 0;  /* 128bit */
+    /*
+     * Expand the emulated SVE vector-length support so the a710 model can
+     * exercise all architecturally supported lengths up to 2048 bits.
+     */
+    cpu->sve_vq.supported = MAKE_64BIT_MASK(0, ARM_MAX_VQ);
 
     /*
      * The cortex-a710 TRM does not list CCSIDR values.  The layout of
